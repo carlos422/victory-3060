@@ -1867,6 +1867,8 @@ pub(crate) fn wide_chunks(n: usize, chunk: usize, work: impl Fn(std::ops::Range<
         })
         .collect();
     wide(jobs);
+}
+
 #[cfg(test)]
 mod wide_range_tests {
     use super::*;
