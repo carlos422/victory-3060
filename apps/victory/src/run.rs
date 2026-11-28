@@ -164,8 +164,26 @@ pub fn run(
     // A 1440p output instead of the Series X's 4K one (`native_1440p`): the
     // patched image goes to a folder of its own, beside the stock one.
     let render_1080p = std::env::var("VICTORY_RENDER_1080P").as_deref() == Ok("1");
-    let native_1440p = render_1080p || std::env::var("VICTORY_NATIVE_1440P").as_deref() == Ok("1");
-    let images = if native_1440p {
+    // `VICTORY_NATIVE_1080P=1`: Series X with a 1920x1080 output and scene, nothing scaled.
+    let native_1080p = std::env::var("VICTORY_NATIVE_1080P").as_deref() == Ok("1");
+    let native_1440p = !native_1080p && (render_1080p || std::env::var("VICTORY_NATIVE_1440P").as_deref() == Ok("1"));
+    let images = if native_1080p {
+        anyhow::ensure!(matches!(console, Console::SeriesX), "the native 1080p output needs the Series X profile");
+        let out = (native_1440p::WIDTH_1080, native_1440p::HEIGHT_1080);
+        native_1440p::prepare_native_scale(&mut prepared)
+            .map_err(|e| if victory_game::identify(&hash).is_some() { e } else { e.context(changed_copy(exe)) })?;
+        let (w, h) = out;
+        // SAFETY: nothing else runs yet; the title and the display mode list
+        // read these later.
+        unsafe {
+            std::env::set_var("VICTORY_DISPLAY_MODE", format!("{}x{}", out.0, out.1));
+        }
+        if upscaler.is_some() {
+            println!("display        the upscaler is left out: the native 1080p output draws the scene at its own size");
+        }
+        println!("display        {}x{} SDR, scene {w}x{h} (native)", out.0, out.1);
+        cfg.cache_subdir("images/native-1080p-scale")?
+    } else if native_1440p {
         anyhow::ensure!(matches!(console, Console::SeriesX), "1440p output needs the Series X profile");
         if upscaler.is_some() && render_1080p {
             println!("display        VICTORY_RENDER_1080P is left out: VICTORY_DLSS_MODE sets the scene's size");

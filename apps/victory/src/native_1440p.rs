@@ -35,6 +35,38 @@ const UI_VIEWPORT_LOAD: u32 = 0x0580_48d4;
 /// Patches `image` for a 2560x1440 output; the scene is drawn at 2560x1440,
 /// or at 1920x1080 with `render_1080p`. Returns the scene's size.
 pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(u32, u32)> {
+    let render = if render_1080p { (1920, 1080) } else { (WIDTH, HEIGHT) };
+    prepare_sized(image, (WIDTH, HEIGHT), render)
+}
+
+/// The native 1080p output (`VICTORY_NATIVE_1080P=1`): Series X's display
+/// mode set to 1920x1080 and its scene drawn at 1920x1080, with no scaling.
+pub(super) const WIDTH_1080: u32 = 1920;
+pub(super) const HEIGHT_1080: u32 = 1080;
+
+/// The native 1080p output: the title is told of a 1080p display (the
+/// runner's `VICTORY_DISPLAY_MODE`), as a Series X on a 1080p television,
+/// and only its temporal scene scale is patched, from 2/3 to 1, so that the
+/// scene is drawn at the output's size and not scaled up. (Patching the SDR
+/// mode and the scanout reservation for 1080p, as for 1440p, stopped the
+/// title at its device's creation.)
+pub(super) fn prepare_native_scale(image: &mut PreparedImage) -> Result<()> {
+    ensure!(
+        image.original_hash.to_hex().as_str() == RETAIL_BUILD,
+        "the native output is only known for the retail build {RETAIL_BUILD}"
+    );
+    let scale = field::<4>(image, TEMPORAL_SCALE)?;
+    ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected Series X temporal scene scale");
+    // `VICTORY_NATIVE_SCALE` (experiment): another scale than 1.
+    let asked = std::env::var("VICTORY_NATIVE_SCALE").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.5..=1.0).contains(v));
+    *scale = asked.unwrap_or(1.0).to_le_bytes();
+    Ok(())
+}
+
+/// Patches `image` for an SDR output of `output` with the scene drawn at
+/// `render`. Returns the scene's size.
+pub(super) fn prepare_sized(image: &mut PreparedImage, output: (u32, u32), render: (u32, u32)) -> Result<(u32, u32)> {
+    let (width, height) = output;
     ensure!(
         image.original_hash.to_hex().as_str() == RETAIL_BUILD,
         "1440p output is only known for the retail build {RETAIL_BUILD}"
@@ -42,15 +74,15 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
 
     let mode = field::<16>(image, SDR_MODE)?;
     ensure!(same(&mode[..], STOCK_SDR_MODE), "unexpected Series X SDR mode");
-    mode[..4].copy_from_slice(&WIDTH.to_le_bytes());
-    mode[4..8].copy_from_slice(&HEIGHT.to_le_bytes());
+    mode[..4].copy_from_slice(&width.to_le_bytes());
+    mode[4..8].copy_from_slice(&height.to_le_bytes());
 
     // Two 64 KiB-aligned, tiled RGBA8 scanout buffers. The reservation is
     // rounded to 2 MiB, matching the title's allocation check.
     let texture = Texture::new(&TextureDesc {
         dimension: Dimension::Tex2d,
-        width: WIDTH,
-        height: HEIGHT,
+        width,
+        height,
         depth_or_array: 1,
         mips: 1,
         format: 28,
@@ -66,8 +98,8 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
 
     let scale = field::<4>(image, TEMPORAL_SCALE)?;
     ensure!(*scale == (2.0f32 / 3.0).to_le_bytes(), "unexpected Series X temporal scene scale");
-    let (render_width, render_height) = if render_1080p { (1920, 1080) } else { (WIDTH, HEIGHT) };
-    *scale = (render_width as f32 / WIDTH as f32).to_le_bytes();
+    let (render_width, render_height) = render;
+    *scale = (render_width as f32 / width as f32).to_le_bytes();
 
     // Settings lays out its preview panels with a viewport setter of its
     // own that loads the legacy UI size (3840x2160) even when a 1440p UI
