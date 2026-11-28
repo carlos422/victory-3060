@@ -1367,6 +1367,11 @@ pub(crate) struct HostList {
     epoch: std::sync::atomic::AtomicU64,
     /// The title calls that may record into the list ([`HostList::title_call`]).
     title_calls: std::sync::atomic::AtomicU64,
+    /// Whether the title's work recorded since its last barrier group may have written
+    /// memory shaders read: bit 0 now, bit 1 before the title call being recorded
+    /// ([`HostList::title_call`]). A barrier group after none needs no wait for earlier
+    /// shader writes (`crate::list`'s `barrier_groups`).
+    uav_writes: std::sync::atomic::AtomicU8,
     /// The run of indirect executions the list's last one belongs to
     /// ([`crate::indirect::merge`]), and its execution if it is held back.
     indirect_run: Mutex<Option<(crate::indirect::merge::Run, Option<crate::indirect::merge::Held>)>>,
@@ -1952,17 +1957,17 @@ fn record_twin_copy(
     // SAFETY: an open list and live resources; the buffer was made as big
     // as these footprints, and rests in the common state between copies.
     unsafe {
-        list.ResourceBarrier(&[transition(through, common, dest)]);
+        crate::census::rb(&list, &[transition(through, common, dest)]);
         for (i, row) in rows.iter().enumerate() {
             let index = first_from + i as u32;
             list.CopyTextureRegion(&placed(row), 0, 0, 0, &subresource(from, index), None);
         }
-        list.ResourceBarrier(&[transition(through, dest, source)]);
+        crate::census::rb(&list, &[transition(through, dest, source)]);
         for (i, row) in rows.iter().enumerate() {
             let index = first_to + i as u32;
             list.CopyTextureRegion(&subresource(to, index), 0, 0, 0, &placed(row), None);
         }
-        list.ResourceBarrier(&[transition(through, source, common)]);
+        crate::census::rb(&list, &[transition(through, source, common)]);
     }
 }
 
@@ -4659,6 +4664,7 @@ impl Host {
                 coming: Mutex::default(),
                 epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
                 title_calls: std::sync::atomic::AtomicU64::new(0),
+                uav_writes: std::sync::atomic::AtomicU8::new(1),
                 indirect_run: Mutex::default(),
                 holding: std::sync::atomic::AtomicBool::new(false),
                 upscale: std::sync::atomic::AtomicU64::new(0),
@@ -4902,7 +4908,7 @@ impl Host {
                         }
                     }
                     if !sent.is_empty() {
-                        list.ResourceBarrier(&sent);
+                        crate::census::rb(&list, &sent);
                     }
                     list.SetComputeRootSignature(&work.root);
                     list.SetPipelineState(&work.pso);
@@ -5025,7 +5031,7 @@ impl Host {
                     allocator.Reset()?;
                     list.Reset(allocator, None)?;
                     // What the submission's shaders wrote, first.
-                    list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                    crate::census::rb(&list, &[D3D12_RESOURCE_BARRIER {
                         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
                         Anonymous: D3D12_RESOURCE_BARRIER_0 {
@@ -7057,7 +7063,28 @@ impl HostList {
     /// is recorded first ([`crate::indirect::merge`]).
     pub(crate) fn title_call(&self) {
         self.title_calls.fetch_add(1, Ordering::Relaxed);
+        // Every call that records may write, until it says otherwise ([`HostList::wrote_nothing`]).
+        let was = self.uav_writes.load(Ordering::Relaxed);
+        self.uav_writes.store(((was & 1) << 1) | 1, Ordering::Relaxed);
         self.flush_indirect();
+    }
+
+    /// The title call being recorded writes nothing shaders read (a draw whose
+    /// shaders cannot store): whether earlier ones did stays as it was.
+    pub(crate) fn wrote_nothing(&self) {
+        let was = self.uav_writes.load(Ordering::Relaxed);
+        self.uav_writes.store((was & 2) | ((was >> 1) & 1), Ordering::Relaxed);
+    }
+
+    /// Work that may write was recorded outside a title call (an indirect execution).
+    pub(crate) fn may_write(&self) {
+        self.uav_writes.fetch_or(1, Ordering::Relaxed);
+    }
+
+    /// Whether the title's work before the call being recorded may have written since
+    /// its last barrier group; the group now being recorded starts it anew.
+    pub(crate) fn take_writes_before(&self) -> bool {
+        self.uav_writes.swap(0, Ordering::Relaxed) & 2 != 0
     }
 
     /// The title calls recorded into the list so far.
@@ -7162,7 +7189,7 @@ impl HostList {
                 D3D12_RESOURCE_STATES(wanted as i32),
             );
             // SAFETY: an open list and a live texture.
-            unsafe { self.list.ResourceBarrier(&[barrier]) };
+            unsafe { crate::census::rb(&self.list, &[barrier]) };
         }
     }
 
@@ -7487,10 +7514,10 @@ impl HostList {
             (if fresh { Ok(()) } else { allocator.Reset() }).and_then(|()| {
                 list.Reset(allocator, None)?;
                 if !aliasing.is_empty() {
-                    list.ResourceBarrier(&aliasing);
+                    crate::census::rb(&list, &aliasing);
                 }
                 if !to_copy.is_empty() {
-                    list.ResourceBarrier(&to_copy);
+                    crate::census::rb(&list, &to_copy);
                 }
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
@@ -7499,7 +7526,7 @@ impl HostList {
                     upload.record(list);
                 }
                 if !barriers.is_empty() {
-                    list.ResourceBarrier(&barriers);
+                    crate::census::rb(&list, &barriers);
                 }
                 list.Close()
             })
@@ -7885,13 +7912,13 @@ impl HostList {
         // SAFETY: an open list; the buffer is the list's own and in the
         // common state at the start of every recording.
         unsafe {
-            self.list.ResourceBarrier(&[transition(
+            crate::census::rb(&self.list, &[transition(
                 card,
                 D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )]);
             list2.WriteBufferImmediate(zeros.len() as u32, zeros.as_ptr(), None);
-            self.list.ResourceBarrier(&[transition(
+            crate::census::rb(&self.list, &[transition(
                 card,
                 D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -7915,13 +7942,13 @@ impl HostList {
         // SAFETY: an open list; both buffers are the list's own. The
         // mapped one is promoted from common to the copy destination.
         unsafe {
-            self.list.ResourceBarrier(&[transition(
+            crate::census::rb(&self.list, &[transition(
                 card,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
             self.list.CopyBufferRegion(mapped, offset + 4, card, 4, 16);
-            self.list.ResourceBarrier(&[transition(
+            crate::census::rb(&self.list, &[transition(
                 card,
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
                 D3D12_RESOURCE_STATE_COMMON,
@@ -7991,7 +8018,7 @@ impl HostList {
         if !barriers.is_empty() {
             // SAFETY: an open list and live buffers this recording left in
             // `INDIRECT_ARGUMENT`.
-            unsafe { self.list.ResourceBarrier(&barriers) };
+            unsafe { crate::census::rb(&self.list, &barriers) };
         }
     }
 
@@ -8016,7 +8043,7 @@ impl HostList {
         );
         // SAFETY: an open list and a live buffer this recording left in
         // `INDIRECT_ARGUMENT`.
-        unsafe { self.list.ResourceBarrier(&[barrier]) };
+        unsafe { crate::census::rb(&self.list, &[barrier]) };
     }
 
     /// The state the list's indirect scratch buffer `scratch` is in at this
@@ -10488,7 +10515,7 @@ impl Host {
                         pre.push(transition(over, over_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                     }
                     pre.push(transition(&back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET));
-                    list.ResourceBarrier(&pre);
+                    crate::census::rb(&list, &pre);
                     let compose_slot = slot.map_or(0, |i| i + 1);
                     if let Err(err) = composer.record(
                         self,
@@ -10527,7 +10554,7 @@ impl Host {
                         D3D12_RESOURCE_STATE_RENDER_TARGET,
                         D3D12_RESOURCE_STATE_COPY_DEST,
                     ));
-                    list.ResourceBarrier(&post);
+                    crate::census::rb(&list, &post);
                     true
                 } else {
                     false
@@ -10545,20 +10572,20 @@ impl Host {
                     D3D12_RESOURCE_STATE_PRESENT,
                     D3D12_RESOURCE_STATE_COPY_DEST,
                 ));
-                list.ResourceBarrier(&pre);
+                crate::census::rb(&list, &pre);
                 list.CopyResource(&back, texture);
             }
             #[cfg(feature = "diagnostics")]
             let capture = crate::capture::wanted(frame)
                 .then(|| {
                     if composed {
-                        list.ResourceBarrier(&[transition(
+                        crate::census::rb(&list, &[transition(
                             &back,
                             D3D12_RESOURCE_STATE_COPY_DEST,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
                         )]);
                         let res = crate::capture::read_back(&self.device, list, &back);
-                        list.ResourceBarrier(&[transition(
+                        crate::census::rb(&list, &[transition(
                             &back,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
                             D3D12_RESOURCE_STATE_COPY_DEST,
@@ -10587,7 +10614,7 @@ impl Host {
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
             if composed {
-                list.ResourceBarrier(&[transition(
+                crate::census::rb(&list, &[transition(
                     &back,
                     D3D12_RESOURCE_STATE_COPY_DEST,
                     D3D12_RESOURCE_STATE_PRESENT,
@@ -10602,7 +10629,7 @@ impl Host {
                     D3D12_RESOURCE_STATE_COPY_DEST,
                     D3D12_RESOURCE_STATE_PRESENT,
                 ));
-                list.ResourceBarrier(&post);
+                crate::census::rb(&list, &post);
             }
             // FSR 3 frame generation: this frame's prepare dispatch, last in
             // the list before the Present (its own descriptor heaps).

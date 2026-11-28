@@ -201,7 +201,7 @@ pub(super) fn record(
             .filter(|(s, _)| seen.insert(std::sync::Arc::as_ptr(s) as usize))
             .map(|(s, _)| transition(&s.buffer, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST))
             .collect();
-        list.ResourceBarrier(&done);
+        crate::census::rb(&list, &done);
     }
     Some(Looks {
         found: (found, answers as usize),
@@ -751,7 +751,7 @@ mod tests {
             unsafe {
                 for _ in 0..times {
                     list.list.CopyBufferRegion(&self.1, 0, &self.0, 0, 64 << 20);
-                    list.list.ResourceBarrier(&[
+                    crate::census::rb(&list.list, &[
                         transition(&self.1, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON),
                     ]);
                 }

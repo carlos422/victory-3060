@@ -16,6 +16,7 @@
 //! `present` (swap chain).
 
 #[cfg(windows)]
+pub(crate) mod census;
 mod ahead;
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]

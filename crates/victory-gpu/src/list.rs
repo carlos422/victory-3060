@@ -933,7 +933,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
                 )
             };
             // SAFETY: an open list and live resources.
-            unsafe { list.list.ResourceBarrier(host) };
+            unsafe { crate::census::rb(&list.list, host) };
         }
     }
     0
@@ -947,7 +947,7 @@ pub(crate) fn ensure_state(list: &crate::host::HostList, resource: This, state: 
         let state = crate::host::legal_state(texture, state);
         let barrier = crate::host::transition(texture, State(before as i32), State(state as i32));
         // SAFETY: an open list and a live texture.
-        unsafe { list.list.ResourceBarrier(&[barrier]) };
+        unsafe { crate::census::rb(&list.list, &[barrier]) };
     }
 }
 
@@ -1499,7 +1499,7 @@ extern "system" fn clear_rtv(
         unsafe {
             if let Some((_, before)) = list.transition(record.resource, RENDER_TARGET) {
                 use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATES as State;
-                list.list.ResourceBarrier(&[crate::host::transition(
+                crate::census::rb(&list.list, &[crate::host::transition(
                     texture,
                     State(before as i32),
                     State(RENDER_TARGET as i32),
@@ -1705,7 +1705,7 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
             // SAFETY: the same layout; no resource named.
             let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
             // SAFETY: an open list.
-            unsafe { list.list.ResourceBarrier(&[barrier]) };
+            unsafe { crate::census::rb(&list.list, &[barrier]) };
         }
     }
     let _ = (this, flags, control, address, size);
@@ -2033,6 +2033,7 @@ extern "system" fn execute_indirect(
         const DISPATCH_SINGLE: u32 = 105;
         let kind = if *kind == DISPATCH_SINGLE { DISPATCH } else { *kind };
         with_state_on(host_list_held(this), this, |list, s| {
+            list.may_write();
             ran = s.execute_indirect(list, (kind, stride, max), address, counter);
         });
     } else {
@@ -2265,6 +2266,9 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// title texture (clears, copies) moves its host copy to the state it needs
 /// first, so only their ordering matters: one barrier on every shader
 /// write (the title's buffer barriers order compute passes).
+/// Title barrier groups that recorded no wait (nothing written since the last one).
+pub(crate) static GROUPS_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
     // Diagnostics: counted, and left out under `VICTORY_BARRIER_TEST=groups`.
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -2280,10 +2284,24 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
     {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
         with_state(this, |_, state| state.synced());
+        // `VICTORY_GROUP_UAV=0` (experiment): the group records no wait for earlier shader writes.
+        static GROUP_UAV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*GROUP_UAV.get_or_init(|| std::env::var_os("VICTORY_GROUP_UAV").is_none_or(|v| v != "0")) {
+            return;
+        }
+        // Nothing the title recorded since its last group can have written (only draws whose
+        // shaders cannot store, or nothing): no wait for earlier shader writes is needed
+        // (`VICTORY_GROUP_UAV_ALWAYS=1`: one every time, as before).
+        static ALWAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let wrote = list.take_writes_before();
+        if !wrote && !*ALWAYS.get_or_init(|| std::env::var_os("VICTORY_GROUP_UAV_ALWAYS").is_some_and(|v| v == "1")) {
+            GROUPS_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
         // SAFETY: the same layout; no resource named.
         let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
         // SAFETY: an open list.
-        unsafe { list.list.ResourceBarrier(&[barrier]) };
+        unsafe { crate::census::rb(&list.list, &[barrier]) };
     }
     #[cfg(not(windows))]
     let _ = (this, count);
