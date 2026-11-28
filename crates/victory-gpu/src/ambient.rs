@@ -529,7 +529,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
                 CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
                 ..Default::default()
             };
-            device.CreateComputePipelineState(&desc)
+            crate::census::ccps(&device, &desc)
         }
     };
     let keep = pipeline("KEEP", s!("keep"))?;

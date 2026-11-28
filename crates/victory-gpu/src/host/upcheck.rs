@@ -73,9 +73,7 @@ fn pass(host: &Host) -> Option<&'static Pass> {
         // inside it.
         unsafe {
             let root: ID3D12RootSignature = host.device.CreateRootSignature(0, &code).ok()?;
-            let pso: ID3D12PipelineState = host
-                .device
-                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            let pso: ID3D12PipelineState = crate::census::ccps(&host.device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
                     CS: D3D12_SHADER_BYTECODE {
                         pShaderBytecode: code.as_ptr().cast(),

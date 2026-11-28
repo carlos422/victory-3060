@@ -343,7 +343,7 @@ fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp
         let bytes =
             std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
         let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
-        let pso = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        let pso = crate::census::ccps(&device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
             CS: D3D12_SHADER_BYTECODE {
                 pShaderBytecode: bytes.as_ptr().cast(),
@@ -869,7 +869,7 @@ void main() {
                 code.GetBufferSize(),
             );
             let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
-            let pso = device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            let pso = crate::census::ccps(&device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
                 CS: D3D12_SHADER_BYTECODE {
                     pShaderBytecode: bytes.as_ptr().cast(),
@@ -3729,8 +3729,7 @@ void work() {
                     pipeline(&device, &root, &vs, &ps[1]),
                 ];
                 let work_root: ID3D12RootSignature = device.CreateRootSignature(0, &cs[..]).ok()?;
-                let work: ID3D12PipelineState = device
-                    .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                let work: ID3D12PipelineState = crate::census::ccps(&device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                         pRootSignature: std::mem::transmute_copy(&work_root),
                         CS: D3D12_SHADER_BYTECODE {
                             pShaderBytecode: cs.as_ptr().cast(),

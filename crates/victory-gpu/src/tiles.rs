@@ -1282,9 +1282,7 @@ void look() {
         // that lives to the end of the function, of a live texture.
         let (root, pipeline, views, words, back) = unsafe {
             let root: ID3D12RootSignature = rig.device.CreateRootSignature(0, &cs[..]).ok()?;
-            let pipeline: ID3D12PipelineState = rig
-                .device
-                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            let pipeline: ID3D12PipelineState = crate::census::ccps(&rig.device, &D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
                     CS: D3D12_SHADER_BYTECODE {
                         pShaderBytecode: cs.as_ptr().cast(),

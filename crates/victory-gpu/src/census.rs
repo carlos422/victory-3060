@@ -99,3 +99,26 @@ fn record(at: &'static std::panic::Location<'static>, barriers: &[D3D12_RESOURCE
     );
     SAYING.store(false, Ordering::Relaxed);
 }
+
+/// `device.CreateComputePipelineState(desc)`, the pipeline named after the line that made it
+/// (`victory <file>:<line>`), so that a GPU trace tells the layer's own passes apart.
+///
+/// # Safety
+/// As `ID3D12Device::CreateComputePipelineState`.
+#[track_caller]
+pub(crate) unsafe fn ccps<T: windows::core::Interface>(
+    device: &ID3D12Device,
+    desc: *const D3D12_COMPUTE_PIPELINE_STATE_DESC,
+) -> windows::core::Result<T> {
+    let at = std::panic::Location::caller();
+    // SAFETY: the caller's.
+    let made: windows::core::Result<T> = unsafe { device.CreateComputePipelineState(desc) };
+    if let Ok(p) = &made
+        && let Ok(object) = p.cast::<ID3D12Object>()
+    {
+        let file = at.file().rsplit(['\\', '/']).next().unwrap_or(at.file());
+        // SAFETY: a plain call on a live object.
+        let _ = unsafe { object.SetName(&windows::core::HSTRING::from(format!("victory {file}:{}", at.line()))) };
+    }
+    made
+}
