@@ -226,6 +226,22 @@ pub fn run(
                 cfg.cache_subdir("images")?
             }
         }
+    } else if std::env::var("VICTORY_RENDERER_TEMPORAL").as_deref() == Ok("1") {
+        let scaled = std::env::var_os("VICTORY_NATIVE_SCALE").is_some();
+        match native_1440p::prepare_temporal(&mut prepared).and_then(|()| if scaled { native_1440p::prepare_native_scale(&mut prepared) } else { Ok(()) }) {
+            Ok(()) if scaled => {
+                println!("display        the title's own temporal pass (renderer 6), scene scale from VICTORY_NATIVE_SCALE");
+                cfg.cache_subdir(&format!("images/renderer-temporal-{}", std::env::var("VICTORY_NATIVE_SCALE").unwrap_or_default()))?
+            }
+            Ok(()) => {
+                println!("display        the title's own temporal pass (renderer 6), not its FidelityFX path (VICTORY_RENDERER_TEMPORAL=1)");
+                cfg.cache_subdir("images/renderer-temporal")?
+            }
+            Err(e) => {
+                println!("display        the renderer was not patched: {e:#}");
+                cfg.cache_subdir("images")?
+            }
+        }
     } else {
         cfg.cache_subdir("images")?
     };

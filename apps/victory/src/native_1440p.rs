@@ -44,6 +44,20 @@ pub(super) fn prepare(image: &mut PreparedImage, render_1080p: bool) -> Result<(
 pub(super) const WIDTH_1080: u32 = 1920;
 pub(super) const HEIGHT_1080: u32 = 1080;
 
+/// `VICTORY_RENDERER_TEMPORAL=1` (experiment): the title's own temporal pass
+/// (renderer 6) every time, also where it would take its FidelityFX path
+/// (Series S), whose FSR4 network costs about 3.4 ms of an RTX 3060's frame
+/// at 720p to 1080p.
+pub(super) fn prepare_temporal(image: &mut PreparedImage) -> Result<()> {
+    ensure!(
+        image.original_hash.to_hex().as_str() == RETAIL_BUILD,
+        "the renderer selection is only known for the retail build {RETAIL_BUILD}"
+    );
+    ensure!(same(&field::<8>(image, RENDERER_SELECTION)?[..], STOCK_RENDERER_SELECTION), "unexpected renderer selection");
+    *field::<8>(image, RENDERER_SELECTION)? = [0xb8, 6, 0, 0, 0, 0x90, 0x90, 0x90];
+    Ok(())
+}
+
 /// The native 1080p output: the title is told of a 1080p display (the
 /// runner's `VICTORY_DISPLAY_MODE`), as a Series X on a 1080p television,
 /// and only its temporal scene scale is patched, from 2/3 to 1, so that the
