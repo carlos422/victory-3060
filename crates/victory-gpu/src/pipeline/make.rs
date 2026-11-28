@@ -276,6 +276,62 @@ fn screens_first() -> bool {
     !screen_budget().is_zero()
 }
 
+/// The hold: when a draw first waits for a pipeline while [`HOLD_FROM`] or more
+/// are queued (the title's loading has just created the pipelines earlier runs
+/// drew with, and the world asks for them), frames may wait up to this long
+/// each (`VICTORY_PIPELINE_HOLD_MS`, 5 s; 0: off, 500 ms as before) until the
+/// queue is empty, and the workers run at normal priority meanwhile. The
+/// picture stays on the last one shown (the loading screen) instead of the
+/// world coming in at 3 frames a second with things missing: on an RTX 3060
+/// the queue held 150 pipelines at the world's first frame and took 43 s to
+/// empty, the lowest-priority workers starved by the title's threads.
+fn hold_budget() -> Duration {
+    static BUDGET: OnceLock<Duration> = OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        let millis = std::env::var("VICTORY_PIPELINE_HOLD_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(5_000);
+        Duration::from_millis(millis)
+    })
+}
+
+/// Pipelines queued from which a draw's wait begins a hold.
+const HOLD_FROM: u64 = 16;
+/// A hold ends at the latest after this long (the title's watchdog is 30 s
+/// for one frame; a frame waits [`hold_budget`] at most).
+const HOLD_AT_MOST_MS: u64 = 30_000;
+/// When the hold began (`host::now_ms`, at least 1), 0 if none: cleared when
+/// the workers run out of work, not before, so one that ran out of time does
+/// not begin again within the same burst.
+static HOLD_SINCE: AtomicU64 = AtomicU64::new(0);
+
+/// A draw waits for a pipeline: a hold begins if enough are queued.
+fn hold_begins() {
+    if hold_budget().is_zero() || HOLD_SINCE.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let waiting = WAITING.load(Ordering::Relaxed);
+    if waiting >= HOLD_FROM && HOLD_SINCE.compare_exchange(0, crate::host::now_ms().max(1), Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        tracing::info!(waiting, "frames held until the pipelines queued are made (VICTORY_PIPELINE_HOLD_MS=0: not)");
+        AVAILABLE.notify_all();
+    }
+}
+
+/// Whether frames are held now ([`hold_budget`]).
+fn holding() -> bool {
+    let since = HOLD_SINCE.load(Ordering::Relaxed);
+    since != 0 && crate::host::now_ms().saturating_sub(since) < HOLD_AT_MOST_MS
+}
+
+/// The workers ran out of work: a hold ends.
+fn hold_ends() {
+    let since = HOLD_SINCE.swap(0, Ordering::Relaxed);
+    if since != 0 {
+        tracing::info!(
+            ms = crate::host::now_ms().saturating_sub(since),
+            "frames held until the pipelines queued were made"
+        );
+    }
+}
+
 /// Pipelines queued and not made yet.
 static WAITING: AtomicU64 = AtomicU64::new(0);
 
@@ -322,10 +378,77 @@ pub(crate) fn now(p: &Arc<Pending>) -> bool {
     p.made.get().is_some_and(|made| made.is_some())
 }
 
+/// `VICTORY_PIPELINE_PREFETCH=0`: the early list's pipelines are started only
+/// when the title creates them, as before.
+fn prefetch_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_PREFETCH").is_none_or(|v| v != "0"))
+}
+
+/// The early list's pipelines by key, made ready from the book of known
+/// pipelines (`known::recipes`) before the title creates them, or as the
+/// title created them first: one for each key, kept for the run.
+static PREFETCHED: Mutex<Option<std::collections::HashMap<String, Arc<Pending>>>> = Mutex::new(None);
+
+/// The pending pipeline for a title pipeline just described: the one made
+/// ready for its key if there is one (it may be made already), else `p`.
+///
+/// Why: the title creates about 900 of the early list's pipelines only when
+/// it loads a save, seconds before the world's first frame; loaded from the
+/// library then, at 0.2 s each while the title's threads run, 150 were still
+/// queued at that frame and the world came in at 3 to 15 fps for 30 to 45 s
+/// (RTX 3060). Started from the book at the title's first pipeline, they
+/// are loaded during the logos and the menu.
+pub(crate) fn adopt(p: Pending) -> Arc<Pending> {
+    if !prefetch_on() || !super::library::wanted_early(&p.key) {
+        return Arc::new(p);
+    }
+    let mut map = PREFETCHED.lock().unwrap_or_else(|e| e.into_inner());
+    map.get_or_insert_default().entry(p.key.clone()).or_insert_with(|| Arc::new(p)).clone()
+}
+
+/// At the title's first pipeline: the early list's pipelines are described
+/// from the book and started (once, on a thread of their own).
+fn prefetch() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !prefetch_on() {
+        return;
+    }
+    ONCE.call_once(|| {
+        let Some(dir) = super::library::folder() else { return };
+        let _ = std::thread::Builder::new().name("victory-pipeline-prefetch".into()).spawn(move || {
+            let began = Instant::now();
+            let wanted = super::library::early_keys();
+            let recipes = super::known::recipes(&dir, &wanted);
+            let described = recipes.len();
+            let mut started = 0;
+            for (shaders, graphics) in recipes {
+                let p = adopt(Pending::new(shaders, graphics));
+                if p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED && p.made.get().is_none() {
+                    started += 1;
+                }
+                early_start(&p);
+            }
+            tracing::info!(
+                wanted = wanted.len(),
+                described,
+                started,
+                ms = began.elapsed().as_millis() as u64,
+                "the early list's pipelines started from the book (VICTORY_PIPELINE_PREFETCH=0: not)"
+            );
+        });
+    });
+}
+
 /// At the title's creation of a pipeline: starts it at once if an earlier
 /// run drew with it (during loading, so the world's first frames find it),
 /// or if it is a confirmed opening-scene / bake producer.
 pub(crate) fn early(p: &Arc<Pending>) {
+    prefetch();
+    early_start(p);
+}
+
+fn early_start(p: &Arc<Pending>) {
     if p.left_out.is_some() {
         return;
     }
@@ -351,7 +474,16 @@ fn shared_budget() -> bool {
 /// Waits for `p` while frame `frame` has budget left.
 fn wait(p: &Pending, frame: u64) {
     let screen = p.screen && screens_first();
-    let budget = if screen { screen_budget() } else { wait_budget() };
+    if !screen {
+        hold_begins();
+    }
+    let budget = if screen {
+        screen_budget()
+    } else if holding() {
+        hold_budget().max(wait_budget())
+    } else {
+        wait_budget()
+    };
     if budget.is_zero() {
         return;
     }
@@ -582,14 +714,28 @@ fn workers() -> bool {
                     // and the streaming one, which is below normal itself
                     // (`VICTORY_PIPELINE_LOWEST=0`: level with it, as before).
                     let lowest = !screens_only && std::env::var_os("VICTORY_PIPELINE_LOWEST").is_none_or(|v| v != "0");
-                    // SAFETY: a plain call on our own thread.
-                    unsafe {
+                    // At normal priority while frames are held (`holding`): the
+                    // title's threads wait for these pipelines then.
+                    let set = |held: bool| {
                         use windows::Win32::System::Threading::*;
-                        let priority = if lowest { THREAD_PRIORITY_LOWEST } else { THREAD_PRIORITY_BELOW_NORMAL };
-                        let _ = SetThreadPriority(GetCurrentThread(), priority);
-                    }
+                        let priority = if held {
+                            THREAD_PRIORITY_NORMAL
+                        } else if lowest {
+                            THREAD_PRIORITY_LOWEST
+                        } else {
+                            THREAD_PRIORITY_BELOW_NORMAL
+                        };
+                        // SAFETY: a plain call on our own thread.
+                        let _ = unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+                    };
+                    let mut held = false;
+                    set(held);
                     loop {
                         let p = next(screens_only);
+                        if holding() != held {
+                            held = !held;
+                            set(held);
+                        }
                         p.make();
                         if p.was_slow.load(Ordering::Relaxed) {
                             let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -620,6 +766,7 @@ static PEAK: AtomicU64 = AtomicU64::new(0);
 /// the cache saved (at most every 20 s).
 fn drained() {
     use super::library::{EARLY, LOADED, MADE};
+    hold_ends();
     if PEAK.swap(0, Ordering::Relaxed) >= 10 {
         tracing::info!(
             made = MADE.load(Ordering::Relaxed),
