@@ -28,6 +28,9 @@ pub(super) struct Spans {
     next: usize,
     /// Last submission fence using each query/list/readback pair; 0 is unused.
     last_fence: [u64; SPANS],
+    /// The title queue type of each slot's submission (0 direct, 2 compute,
+    /// 3 copy, 255 ours or not known).
+    kinds: [u8; SPANS],
     sums: Sums,
 }
 
@@ -46,6 +49,10 @@ struct Sums {
     last: u64,
     /// Sampling attempts skipped instead of waiting for a slot or lost device.
     skipped: u64,
+    /// Ticks worked by the submissions of the title's direct, compute and
+    /// copy queues, and of ours (each submission's own span, overlaps not
+    /// taken out).
+    by_kind: [u64; 4],
 }
 
 /// Whether a slot has an earlier result that must be read before reuse.
@@ -129,7 +136,12 @@ impl Host {
                 (at.read_volatile(), at.add(1).read_volatile())
             };
             spans.sums.add(start, end);
+            if end >= start && start != 0 {
+                let k = match spans.kinds[i] { 0 => 0, 2 => 1, 3 => 2, _ => 3 };
+                spans.sums.by_kind[k] += end - start;
+            }
         }
+        spans.kinds[i] = super::two_queues::current_title_kind().map_or(255, |k| k as u8);
         spans.next = (i + 1) % SPANS;
         Some([spans.lists[2 * i].clone(), spans.lists[2 * i + 1].clone()])
     }
@@ -171,6 +183,7 @@ impl Host {
                 ticks_per_ms: self.queue.GetTimestampFrequency()? as f64 / 1000.0,
                 next: 0,
                 last_fence: [0; SPANS],
+                kinds: [255; SPANS],
                 sums: Sums::default(),
             })
         }
@@ -237,6 +250,13 @@ pub(super) fn line(frames: f64) {
     let last = spans.sums.last;
     let s = std::mem::replace(&mut spans.sums, Sums { last, ..Sums::default() });
     let ms = |ticks: u64| ticks as f64 / spans.ticks_per_ms / frames;
+    tracing::info!(
+        "the card's own stamps by the title's queue, per frame: direct {:.1} ms, compute {:.1} ms, copy {:.1} ms, ours or not known {:.1} ms",
+        ms(s.by_kind[0]),
+        ms(s.by_kind[1]),
+        ms(s.by_kind[2]),
+        ms(s.by_kind[3])
+    );
     tracing::info!(
         "the card's own stamps per frame: {:.1} submissions, working inside their brackets {:.1} ms, \
          between brackets {:.1} ms (includes unmeasured helpers and idle), the longest {:.1} ms, {:.1} samples skipped",

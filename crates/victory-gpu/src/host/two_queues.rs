@@ -283,6 +283,11 @@ thread_local! {
     static TITLE: std::cell::Cell<Option<(u32, u64)>> = const { std::cell::Cell::new(None) };
 }
 
+/// The list type of the title queue whose submission this thread sends now.
+pub(crate) fn current_title_kind() -> Option<u32> {
+    TITLE.get().map(|(k, _)| k)
+}
+
 /// Runs `send`, which sends a submission of a title queue whose lists are of
 /// type `kind`; `after` as in [`Ask::after`].
 pub(crate) fn for_title<R>(kind: Option<u32>, after: u64, send: impl FnOnce() -> R) -> R {
