@@ -4417,7 +4417,7 @@ mod tests {
                 D3D12_RESOURCE_STATES(before as i32),
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
             )]);
-            back.list.CopyTextureRegion(
+            crate::census::ctr(&back.list, 
                 (&raw const out_to).cast(),
                 0,
                 0,
@@ -4581,17 +4581,17 @@ mod tests {
             let l = &list.list;
             // The pattern into the twin, the twin into the depth texture.
             crate::census::rb(&l, &[moved(twin, written, dest), moved(host_depth, tested, dest)]);
-            l.CopyTextureRegion(&whole(twin), 0, 0, 0, &rows(&upload, 0), None);
+            crate::census::ctr(&l, &whole(twin), 0, 0, 0, &rows(&upload, 0), None);
             crate::census::rb(&l, &[moved(twin, dest, source)]);
             l.CopyResource(host_depth, twin);
             // Zeros over the twin, then the depth texture back into it.
             crate::census::rb(&l, &[moved(twin, source, dest)]);
-            l.CopyTextureRegion(&whole(twin), 0, 0, 0, &rows(&upload, 1024), None);
+            crate::census::ctr(&l, &whole(twin), 0, 0, 0, &rows(&upload, 1024), None);
             crate::census::rb(&l, &[moved(host_depth, dest, source)]);
             l.CopyResource(twin, host_depth);
             // The twin read back; both textures to the states they had.
             crate::census::rb(&l, &[moved(twin, dest, source)]);
-            l.CopyTextureRegion(&rows(&readback, 0), 0, 0, 0, &whole(twin), None);
+            crate::census::ctr(&l, &rows(&readback, 0), 0, 0, 0, &whole(twin), None);
             crate::census::rb(&l, &[
                 moved(twin, source, written),
                 moved(host_depth, source, tested),
@@ -4757,7 +4757,7 @@ mod tests {
         unsafe {
             let l = &fill.list;
             crate::census::rb(&l, &[moved(twin, written, dest)]);
-            l.CopyTextureRegion(&whole(twin, 0), 0, 0, 0, &rows(&upload, pattern_rows), None);
+            crate::census::ctr(&l, &whole(twin, 0), 0, 0, 0, &rows(&upload, pattern_rows), None);
             crate::census::rb(&l, &[moved(twin, dest, written)]);
         }
         fill.close();
@@ -4780,7 +4780,7 @@ mod tests {
             let l = &back.list;
             crate::census::rb(&l, &[moved(host_depth, state, source)]);
             let (to, from) = (rows(&readback, plane), whole(host_depth, 1));
-            l.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+            crate::census::ctr(&l, &to, 0, 0, 0, &from, None);
             crate::census::rb(&l, &[moved(host_depth, source, state)]);
         }
         back.close();
@@ -4984,7 +4984,7 @@ mod tests {
         unsafe {
             let l = &fill.list;
             crate::census::rb(&l, &[moved(plane, written, dest)]);
-            l.CopyTextureRegion(&whole(plane), 0, 0, 0, &rows(&upload, rows_of(53)), None);
+            crate::census::ctr(&l, &whole(plane), 0, 0, 0, &rows(&upload, rows_of(53)), None);
             crate::census::rb(&l, &[moved(plane, dest, written)]);
         }
         fill.close();
@@ -5101,7 +5101,7 @@ float4 lit() : SV_Target { return 1.0; }
             }
             crate::census::rb(&l, &[moved(&target, drawn, source)]);
             let (to, from) = (rows(&readback, rows_of(61)), whole(&target));
-            l.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+            crate::census::ctr(&l, &to, 0, 0, 0, &from, None);
         }
         back.close();
         host.execute(&[&back]);

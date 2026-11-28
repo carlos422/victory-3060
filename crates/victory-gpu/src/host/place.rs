@@ -229,18 +229,18 @@ impl HostList {
                         return false;
                     };
                     unsafe {
-                        self.list.CopyBufferRegion(&between, 0, &from.buffer, offset, len as u64);
+                        crate::census::cbr(&self.list, &between, 0, &from.buffer, offset, len as u64);
                         crate::census::rb(&self.list, &[transition(&between, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
                         wait_for_all(host, &self.list);
-                        self.list.CopyBufferRegion(&to.buffer, at, &between, 0, len as u64);
+                        crate::census::cbr(&self.list, &to.buffer, at, &between, 0, len as u64);
                     }
                 } else {
-                    unsafe { self.list.CopyBufferRegion(&to.buffer, at, &from.buffer, offset, len as u64) };
+                    unsafe { crate::census::cbr(&self.list, &to.buffer, at, &from.buffer, offset, len as u64) };
                 }
                 STATS[2].fetch_add(1, Ordering::Relaxed);
             }
             (None, Some((from, offset, _))) => unsafe {
-                self.list.CopyBufferRegion(&to.buffer, at, from, *offset, len as u64);
+                crate::census::cbr(&self.list, &to.buffer, at, from, *offset, len as u64);
             },
             (None, None) => return false,
         }
@@ -276,7 +276,7 @@ impl HostList {
         // SAFETY: an open list; live buffers, ranges inside them.
         unsafe {
             wait_for_all(host, &self.list);
-            self.list.CopyBufferRegion(&between, 0, &from.buffer, from.offset(src as u64), len as u64);
+            crate::census::cbr(&self.list, &between, 0, &from.buffer, from.offset(src as u64), len as u64);
             crate::census::rb(&self.list, &[transition(&between, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
             wait_for_all(host, &self.list);
         }

@@ -1451,7 +1451,7 @@ mod tests {
                     Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
                     Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
                 };
-                list.list.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+                crate::census::ctr(&list.list, &dst, 0, 0, 0, &src, None);
                 crate::census::rb(&list.list, &[crate::host::transition(
                     &color,
                     D3D12_RESOURCE_STATE_COPY_SOURCE,

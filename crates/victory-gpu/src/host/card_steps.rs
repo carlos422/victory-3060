@@ -751,11 +751,11 @@ fn record(
             crate::census::rb(&list, &[transition(between, constants, dest)]);
         }
         for &(buffer, offset, at, len) in reads {
-            list.CopyBufferRegion(between, at, buffer, offset, len);
+            crate::census::cbr(&list, between, at, buffer, offset, len);
         }
         crate::census::rb(&list, &barriers);
         for &(buffer, offset, at, len) in writes {
-            list.CopyBufferRegion(buffer, offset, between, at, len);
+            crate::census::cbr(&list, buffer, offset, between, at, len);
         }
         if !done.is_empty() {
             crate::census::rb(&list, &done);
@@ -1456,8 +1456,8 @@ mod tests {
         let (out, out_data) = host.shared_buffer(1 << 16).unwrap();
         // SAFETY: an open list; live buffers.
         unsafe {
-            next.list.CopyBufferRegion(&out, 0, &own.between, 1024, 4);
-            next.list.CopyBufferRegion(&b, 4096, &a, 33, 100);
+            crate::census::cbr(&next.list, &out, 0, &own.between, 1024, 4);
+            crate::census::cbr(&next.list, &b, 4096, &a, 33, 100);
         }
         next.close();
         host.execute(&[&own.list, &next]);
@@ -1533,9 +1533,9 @@ mod tests {
             // SAFETY: an open list; live buffers.
             unsafe {
                 for _ in 0..24 {
-                    a.list.CopyBufferRegion(&slow_to, 0, &slow_from, 0, 64 << 20);
+                    crate::census::cbr(&a.list, &slow_to, 0, &slow_from, 0, 64 << 20);
                 }
-                a.list.CopyBufferRegion(&first.buffer, 4500, &upload, 0, 300);
+                crate::census::cbr(&a.list, &first.buffer, 4500, &upload, 0, 300);
                 a.list
                     .ResourceBarrier(&[transition(&first.buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)]);
             }

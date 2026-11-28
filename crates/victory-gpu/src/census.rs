@@ -122,3 +122,90 @@ pub(crate) unsafe fn ccps<T: windows::core::Interface>(
     }
     made
 }
+
+static COPIES: Mutex<Option<HashMap<(&'static str, u32, u8), (u64, u64)>>> = Mutex::new(None);
+static COPY_SINCE: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+
+fn texels(location: &D3D12_TEXTURE_COPY_LOCATION, b: Option<&D3D12_BOX>) -> u64 {
+    if let Some(b) = b {
+        return u64::from(b.right - b.left) * u64::from(b.bottom - b.top) * u64::from(b.back - b.front);
+    }
+    if location.Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT {
+        // SAFETY: the footprint member of a placed-footprint location.
+        let f = unsafe { &location.Anonymous.PlacedFootprint.Footprint };
+        return u64::from(f.Width) * u64::from(f.Height) * u64::from(f.Depth);
+    }
+    // SAFETY: a live resource of the caller's location.
+    let Some(r) = (unsafe { location.pResource.as_ref() }) else { return 0 };
+    // SAFETY: a plain call.
+    let d = unsafe { r.GetDesc() };
+    // The subresource's size is not looked up: the whole top level.
+    d.Width * u64::from(d.Height)
+}
+
+fn copy_record(at: &'static std::panic::Location<'static>, kind: u8, amount: u64) {
+    {
+        let mut c = COPIES.lock().unwrap_or_else(|e| e.into_inner());
+        let e = c.get_or_insert_default().entry((at.file(), at.line(), kind)).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += amount;
+    }
+    let mut since = COPY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    let (began, frame0) = *since.get_or_insert((std::time::Instant::now(), crate::frame::current()));
+    if began.elapsed() < std::time::Duration::from_secs(10) {
+        return;
+    }
+    let frames = (crate::frame::current().saturating_sub(frame0)).max(1) as f64;
+    *since = Some((std::time::Instant::now(), crate::frame::current()));
+    drop(since);
+    let c = COPIES.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let mut rows: Vec<_> = c.into_iter().collect();
+    rows.sort_by_key(|(_, (_, a))| std::cmp::Reverse(*a));
+    let text: Vec<String> = rows
+        .iter()
+        .take(16)
+        .map(|((f, l, k), (n, a))| {
+            let file = f.rsplit(['\\', '/']).next().unwrap_or(f);
+            let what = ["texture texels", "buffer bytes", "resource bytes"][*k as usize];
+            format!("{file}:{l} {:.1} calls {:.2} M {what}", *n as f64 / frames, *a as f64 / frames / 1e6)
+        })
+        .collect();
+    tracing::info!("copies per frame (VICTORY_BARRIER_CENSUS): {}", text.join("; "));
+}
+
+/// `list.CopyTextureRegion(..)`, counted.
+///
+/// # Safety
+/// As `ID3D12GraphicsCommandList::CopyTextureRegion`.
+#[track_caller]
+pub(crate) unsafe fn ctr(
+    list: &ID3D12GraphicsCommandList,
+    dst: *const D3D12_TEXTURE_COPY_LOCATION,
+    x: u32,
+    y: u32,
+    z: u32,
+    src: *const D3D12_TEXTURE_COPY_LOCATION,
+    b: Option<*const D3D12_BOX>,
+) {
+    if on() {
+        // SAFETY: the caller's pointers are live for the call.
+        let n = unsafe { texels(&*src, b.and_then(|b| b.as_ref())) };
+        let _ = dst;
+        copy_record(std::panic::Location::caller(), 0, n);
+    }
+    // SAFETY: the caller's.
+    unsafe { list.CopyTextureRegion(dst, x, y, z, src, b) }
+}
+
+/// `list.CopyBufferRegion(..)`, counted.
+///
+/// # Safety
+/// As `ID3D12GraphicsCommandList::CopyBufferRegion`.
+#[track_caller]
+pub(crate) unsafe fn cbr(list: &ID3D12GraphicsCommandList, dst: &ID3D12Resource, dst_at: u64, src: &ID3D12Resource, src_at: u64, n: u64) {
+    if on() {
+        copy_record(std::panic::Location::caller(), 1, n);
+    }
+    // SAFETY: the caller's.
+    unsafe { list.CopyBufferRegion(dst, dst_at, src, src_at, n) }
+}
