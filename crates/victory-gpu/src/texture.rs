@@ -176,6 +176,26 @@ struct Through {
     )>,
 }
 
+/// Views placed in R9G9B9E5 whose host views are of their source itself
+/// (`crate::resource::cast_9e5`), with that source.
+static CAST_VIEWED: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
+
+/// `placed`'s host view was made on `source` itself, cast ([`CAST_VIEWED`]).
+pub(crate) fn cast_viewed(placed: This, source: This) {
+    CAST_VIEWED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(placed as usize, source as usize);
+}
+
+/// The source `placed`'s host view was cast onto, if that is still the texture at its
+/// address.
+pub(crate) fn cast_source(placed: This) -> Option<This> {
+    if !crate::resource::cast_9e5() {
+        return None;
+    }
+    let source = *CAST_VIEWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&(placed as usize))?;
+    let now = crate::resource::alias_of(placed)?;
+    (now.get() as usize == source).then_some(source as This)
+}
+
 /// The most levels times layers [`alias`] copies (a cube of nine levels).
 const ALIAS_PARTS: u32 = 54;
 

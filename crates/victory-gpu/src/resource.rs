@@ -3058,6 +3058,8 @@ fn host_texture_as(
                 &mut texture,
             )
         }
+    } else if let Some(made) = cast_9e5_texture(&host.device, &heap, (&raw const d).cast(), d.format, d.flags, crate::host::legal_for(d.flags, crate::host::texture_state(state)), clear_value.is_some(), &mut texture) {
+        made
     } else {
         // SAFETY: the description has the host layout (checked size, same
         // fields); the out pointer is ours.
@@ -3093,6 +3095,98 @@ fn host_texture_as(
         });
     }
     texture
+}
+
+/// `VICTORY_CAST_9E5=1` (experiment): the title's R32_UINT textures that shaders write
+/// are made castable to R9G9B9E5 (relaxed format casting), so that the R9G9B9E5 views
+/// the title places at their addresses ([`alias_of`]) read them directly instead of
+/// through a copy every frame (`crate::texture::alias`).
+pub(crate) fn cast_9e5() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("VICTORY_CAST_9E5").is_some_and(|v| v == "1") && casting_support().1
+    })
+}
+
+/// Host textures made castable to R9G9B9E5 ([`cast_9e5`]), by their pointer.
+static CASTABLE: std::sync::Mutex<std::collections::BTreeSet<usize>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether host texture `texture` was made castable to R9G9B9E5.
+pub(crate) fn castable_9e5(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> bool {
+    cast_9e5() && CASTABLE.lock().unwrap_or_else(|e| e.into_inner()).contains(&(windows::core::Interface::as_raw(texture) as usize))
+}
+
+/// Makes the texture castable to R9G9B9E5 when [`cast_9e5`] and it is an R32_UINT
+/// texture shaders write, starting in a state a layout stands for; `None` to make it
+/// as before.
+#[allow(clippy::too_many_arguments)]
+fn cast_9e5_texture(
+    device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    heap: &windows::Win32::Graphics::Direct3D12::D3D12_HEAP_PROPERTIES,
+    desc: *const windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
+    format: u32,
+    flags: u32,
+    state: u32,
+    cleared: bool,
+    texture: &mut Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource>,
+) -> Option<windows::core::Result<()>> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+    const R32_UINT: u32 = 42;
+    if !cast_9e5() || format != R32_UINT || flags & 0x4 == 0 || cleared {
+        return None;
+    }
+    let layout = match state {
+        0 => D3D12_BARRIER_LAYOUT_COMMON,
+        0x8 => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+        _ => return None,
+    };
+    let device: ID3D12Device10 = windows::core::Interface::cast(device).ok()?;
+    // SAFETY: the caller's description, read once.
+    let d = unsafe { desc.read() };
+    let d1 = D3D12_RESOURCE_DESC1 {
+        Dimension: d.Dimension,
+        Alignment: d.Alignment,
+        Width: d.Width,
+        Height: d.Height,
+        DepthOrArraySize: d.DepthOrArraySize,
+        MipLevels: d.MipLevels,
+        Format: d.Format,
+        SampleDesc: d.SampleDesc,
+        Layout: d.Layout,
+        Flags: d.Flags,
+        SamplerFeedbackMipRegion: D3D12_MIP_REGION::default(),
+    };
+    // SAFETY: a description of the host layout; the out pointer is the caller's.
+    let made = unsafe {
+        device.CreateCommittedResource3(
+            heap,
+            crate::host::not_resident(),
+            &d1,
+            layout,
+            None,
+            None::<&ID3D12ProtectedResourceSession>,
+            Some(&[DXGI_FORMAT_R9G9B9E5_SHAREDEXP]),
+            texture,
+        )
+    };
+    match &made {
+        Ok(()) => {
+            if let Some(t) = texture.as_ref() {
+                CASTABLE.lock().unwrap_or_else(|e| e.into_inner()).insert(windows::core::Interface::as_raw(t) as usize);
+            }
+        }
+        Err(e) => {
+            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(error = %e, "an R32_UINT texture castable to R9G9B9E5 refused: made as before");
+            }
+            *texture = None;
+            return None;
+        }
+    }
+    Some(made)
 }
 
 /// The host copy of title texture `this` if it is made and was made

@@ -112,6 +112,15 @@ pub(super) fn gather_needed(list: &HostList, depth: u64, size: [u32; 2]) -> bool
     }
     let now = Points { list: std::ptr::from_ref(list) as usize, depth, size, keeps: KEEPS.load(Ordering::Relaxed) };
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        static LOGGED: AtomicU64 = AtomicU64::new(0);
+        if std::env::var_os("VICTORY_GATHER_LOG").is_some()
+            && crate::frame::current() > 3000
+            && LOGGED.fetch_add(1, Ordering::Relaxed) < 40
+        {
+            tracing::info!(frame = crate::frame::current(), ?now, last = ?*last, in_list = list.used(GATHERED), "gather decision");
+        }
+    }
     if reuses(*last, now, list.used(GATHERED)) {
         COUNTS[0].fetch_add(1, Ordering::Relaxed);
         return false;

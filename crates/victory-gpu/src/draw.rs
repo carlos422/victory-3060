@@ -5712,8 +5712,14 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
             // A view the title placed, in another format, in the memory of
             // a texture the host writes: that texture's texels, copied on
             // the host (title memory does not have them).
-            let aliased = crate::resource::alias_of(*resource as This)
-                .is_some_and(|source| crate::texture::alias(list, *resource as This, source.get()));
+            let aliased = if let Some(source) = crate::texture::cast_source(*resource as This) {
+                // (Its view reads the source itself: that in the read state, no copy.)
+                crate::list::ensure_state(list, source, 0x40 | 0x80);
+                true
+            } else {
+                crate::resource::alias_of(*resource as This)
+                    .is_some_and(|source| crate::texture::alias(list, *resource as This, source.get()))
+            };
             if !aliased
                 && let Some(t) = crate::resource::host_copy(*resource as This)
                 && t.flags() & 0x7 == 0

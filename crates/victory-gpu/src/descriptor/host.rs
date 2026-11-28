@@ -5478,6 +5478,22 @@ fn make_twinned(
                 {
                     from_base(desc, copy.base);
                 }
+                // An R9G9B9E5 view placed at a texture shaders write, made castable to it
+                // (`crate::resource::cast_9e5`): a view of that texture itself.
+                let cast = (crate::resource::cast_9e5()
+                    && copy.base == 0
+                    && desc.as_ref().is_some_and(|d| d.Format.0 == 67))
+                .then(|| crate::resource::alias_of(resource))
+                .flatten()
+                .and_then(|source| crate::resource::host_resource(source.get()).map(|t| (source.get(), t)))
+                .filter(|(_, t)| crate::resource::castable_9e5(t));
+                let texture = match &cast {
+                    Some((source, t)) => {
+                        crate::texture::cast_viewed(resource, *source);
+                        t
+                    }
+                    None => texture,
+                };
                 // SAFETY: a live texture and a slot of our heap.
                 unsafe {
                     device.CreateShaderResourceView(
