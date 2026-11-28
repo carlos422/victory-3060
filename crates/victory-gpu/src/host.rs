@@ -2181,6 +2181,13 @@ pub(crate) fn name(object: &impl Interface, text: impl FnOnce() -> String) {
     name_it(object, text);
 }
 
+/// `VICTORY_NAME_OBJECTS=1`: objects named as with DRED, for GPU traces (a pipeline of
+/// the title by its programs' names in the containers).
+pub(crate) fn name_objects() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_NAME_OBJECTS").is_some_and(|v| v == "1"))
+}
+
 fn name_it(object: &impl Interface, text: impl FnOnce() -> String) {
     #[cfg(feature = "diagnostics")]
     if crate::replay::record::on() {
@@ -2194,7 +2201,7 @@ fn name_it(object: &impl Interface, text: impl FnOnce() -> String) {
         }
         return;
     }
-    if dred_any()
+    if (dred_any() || name_objects())
         && let Ok(object) = object.cast::<ID3D12Object>()
     {
         // SAFETY: a plain call on a live object.
@@ -10277,8 +10284,9 @@ impl Meter {
                 );
             }
             let [raw_srv, raw_uav] = crate::descriptor::host::raw_view_counts();
+            let ab = crate::census::ab_line();
             tracing::info!(
-                "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
+                "{fps:.1} fps, {ms:.1} ms/frame{ab} ({cpu:.1} preparing: copies {copy_ms:.1} ms \
                  {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \
                  GPU; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
                  dropped {dropped:.0} without a host pipeline ({making} being made) and \

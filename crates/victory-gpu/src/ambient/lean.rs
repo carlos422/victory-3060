@@ -121,6 +121,31 @@ pub(super) fn gather_needed(list: &HostList, depth: u64, size: [u32; 2]) -> bool
             tracing::info!(frame = crate::frame::current(), ?now, last = ?*last, in_list = list.used(GATHERED), "gather decision");
         }
     }
+    // `VICTORY_GATHER_FRAME=1` (experiment): the points of a gather earlier in the same
+    // frame, of a depth of the same size and the same kept light, are reused in other
+    // lists too (the frame's depth is read through another descriptor in each).
+    static FRAME_REUSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static LAST_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+    let frame = crate::frame::current();
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let frame_reuse = match *MODE.get_or_init(|| match std::env::var("VICTORY_GATHER_FRAME").as_deref() {
+        Ok("1") => 1,
+        Ok("ab") => 2,
+        _ => 0,
+    }) {
+        1 => true,
+        2 => crate::census::ab_b(),
+        _ => false,
+    };
+    let _ = &FRAME_REUSE;
+    if frame_reuse
+        && LAST_FRAME.load(Ordering::Relaxed) == frame
+        && last.is_some_and(|l| l.size == now.size && l.keeps == now.keeps)
+    {
+        COUNTS[0].fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    LAST_FRAME.store(frame, Ordering::Relaxed);
     if reuses(*last, now, list.used(GATHERED)) {
         COUNTS[0].fetch_add(1, Ordering::Relaxed);
         return false;

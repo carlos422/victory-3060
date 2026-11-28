@@ -68,6 +68,20 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
 }
 
+impl Shader {
+    /// The program's name in the container (`CS_...`, `PS_...`), if it has one.
+    pub(crate) fn program(&self) -> Option<String> {
+        let c = &self.container;
+        for prefix in [b"CS_".as_slice(), b"PS_", b"VS_", b"MS_", b"AS_", b"GS_", b"HS_", b"DS_"] {
+            if let Some(at) = c.windows(prefix.len()).position(|w| w == prefix) {
+                let end = c[at..].iter().position(|&b| !(b.is_ascii_alphanumeric() || b == b'_')).map_or(c.len(), |n| at + n);
+                return Some(String::from_utf8_lossy(&c[at..end]).into_owned());
+            }
+        }
+        None
+    }
+}
+
 impl std::fmt::Debug for Shader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} {}", self.stage, self.hash)

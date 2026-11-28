@@ -643,7 +643,7 @@ impl HostPipeline {
                 }
             };
             tracing::info!(?shaders, "host pipeline");
-            crate::host::name(&pso, || format!("{shaders:?}"));
+            crate::host::name(&pso, || format!("{} {shaders:?}", shaders.iter().filter_map(|s| s.program()).collect::<Vec<_>>().join("+")));
             return Some(HostPipeline {
                 compute: true,
                 mesh: false,
@@ -696,7 +696,7 @@ impl HostPipeline {
                 }
             };
             tracing::info!(?shaders, "host mesh pipeline");
-            crate::host::name(&pso, || format!("{shaders:?}"));
+            crate::host::name(&pso, || format!("{} {shaders:?}", shaders.iter().filter_map(|s| s.program()).collect::<Vec<_>>().join("+")));
             return Some(HostPipeline {
                 compute: false,
                 mesh: true,
@@ -802,7 +802,7 @@ impl HostPipeline {
             }
         };
         tracing::info!(?shaders, "host pipeline");
-        crate::host::name(&pso, || format!("{shaders:?}"));
+        crate::host::name(&pso, || format!("{} {shaders:?}", shaders.iter().filter_map(|s| s.program()).collect::<Vec<_>>().join("+")));
         tracing::debug!(
             ?shaders,
             depth = ?g.depth,

@@ -209,3 +209,35 @@ pub(crate) unsafe fn cbr(list: &ID3D12GraphicsCommandList, dst: &ID3D12Resource,
     // SAFETY: the caller's.
     unsafe { list.CopyBufferRegion(dst, dst_at, src, src_at, n) }
 }
+
+/// `VICTORY_AB_LINES=<n>` (measuring): an experiment switch that flips every `n` frame-rate
+/// lines inside one run ([`ab_b`]), each line tagged with the phase it measured (`ab=A`,
+/// `ab=B`; `*` on the first line after a flip), so that both sides see the same scene,
+/// card temperature and run.
+static AB_B: AtomicBool = AtomicBool::new(false);
+static AB_LINES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn ab_every() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("VICTORY_AB_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// Whether the B side of the experiment runs now (always false without `VICTORY_AB_LINES`).
+pub(crate) fn ab_b() -> bool {
+    AB_B.load(Ordering::Relaxed)
+}
+
+/// At a frame-rate line: the tag of the phase it measured, then the flip if due.
+pub(crate) fn ab_line() -> String {
+    let every = ab_every();
+    if every == 0 {
+        return String::new();
+    }
+    let n = AB_LINES.fetch_add(1, Ordering::Relaxed);
+    let b = AB_B.load(Ordering::Relaxed);
+    let tag = format!(" ab={}{}", if b { "B" } else { "A" }, if n % every == 0 { "*" } else { "" });
+    if (n + 1) % every == 0 {
+        AB_B.store(!b, Ordering::Relaxed);
+    }
+    tag
+}

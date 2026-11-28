@@ -1,0 +1,72 @@
+# victory-3060
+
+A build of VIctory-NVIDIA tuned and measured on an **RTX 3060 (12 GB)**: the fork's
+`main` plus the pull requests and switches below, each one kept only when a run showed it
+helps on this card with the same picture.
+
+Status: **work in progress, not released.** The goal is 30 fps at 1920x1080 without frame
+generation (frame generation only above 30, towards 60). Today it is not reached.
+
+## How it runs
+
+```
+victory play <game exe> --series-s --dlss off ^
+  --set VICTORY_RENDERER_TEMPORAL=1 ^
+  --set VICTORY_CARD_AWAKE=0 ^
+  --set VICTORY_AMBIENT_LEAN=7
+```
+
+`Play-3060.cmd` does this, with the game at low integrity (it cannot write its own files)
+and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victory-nv`.
+
+- **Series S profile**: the title renders a 1280x720 scene and outputs 1920x1080.
+- **DLSS off**: the NVIDIA App's DLSS override forces 640x360 in every mode, which flickers
+  (issue #329). Without it the picture is stable.
+- **`VICTORY_RENDERER_TEMPORAL=1`**: the title's own temporal pass (renderer 6) instead of
+  its FidelityFX path, +7% here.
+- **`VICTORY_CARD_AWAKE=0`**: +4% here.
+- **`VICTORY_AMBIENT_LEAN=7`** (PR #961): the indirect-light stand-in's lean passes, +3.5%,
+  same picture.
+
+## What else is in it
+
+| Change | Effect on the RTX 3060 |
+| --- | --- |
+| #1114 primed static samplers in the pipeline library | the library loads instead of recompiling |
+| #1268 prefetch of the known pipelines | first world frame at full speed in 7-40 s instead of ~4.5 min at 3.5 fps |
+| #1115 DLSS Ultra Performance 360p | kept for reference; off in the preset (flicker) |
+| #458, #42, #814, #850 | 17.6 -> 19.4 fps in the cell, cutscenes ~15 -> ~18 |
+| The game's package is read-only to it | no write reaches the game files (0 refused in a full run) |
+| Barrier groups after nothing written record no UAV wait | 22% fewer barriers, no fps change |
+
+## Measured (the prison cell at the start, Series S profile)
+
+| Build | Steady | Cutscenes |
+| --- | --- | --- |
+| fork main | 17.6 fps | ~15 |
+| + #458 #42 | 19.4 | |
+| + title TAA | 20.7 | |
+| + CARD_AWAKE=0 | 22.3 | ~17.5 |
+| + AMBIENT_LEAN=7 | 23.1 | ~19 |
+
+Runs differ by up to ±1.5 fps from one launch to the next; `VICTORY_AB_LINES=<n>` flips an
+experiment every *n* frame-rate lines inside one run so both sides are measured together.
+
+## Where the time goes (Nsight Graphics GPU Trace, one frame)
+
+- The card is ~97% busy: the frame is bound by the GPU.
+- ~80% is the title's own shaders as translated. The profile is flat: the costliest one is
+  5.6% of the samples. Stalls are mostly memory latency (36%) and fixed-latency dependencies (16%).
+- The layer's own passes: indirect-light stand-in ~2.4 ms, card copy hashing ~1.5 ms,
+  indirect argument clamp ~1.1 ms.
+- Thousands of small dispatches and indirect executions per frame (median ~5 us each).
+
+## Experiments not adopted (no gain, or a broken picture)
+
+#1014, #733, #1003, #1033; wider indirect groups; async compute (the
+compute queues are 3.6-3.9 ms of the frame); buffer recycling; dropping group UAV barriers
+(+6% but a broken picture); native 1080p (the title stops at a pool allocator check).
+
+Diagnostics added on the way: `VICTORY_BARRIER_CENSUS=1` (barriers and copies per frame by
+line), `VICTORY_NAME_OBJECTS=1` (pipelines named after the title's programs and the layer's
+lines, for GPU traces), `VICTORY_CAST_9E5=1` (R9G9B9E5 views without a copy, experiment).
