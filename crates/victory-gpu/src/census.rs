@@ -241,3 +241,75 @@ pub(crate) fn ab_line() -> String {
     }
     tag
 }
+
+/// (type, sync before, sync after, access before, access after) -> barriers, of the
+/// title's barrier groups (`VICTORY_BARRIER_CENSUS=1`).
+static GROUPS: Mutex<Option<HashMap<(u32, u32, u32, u32, u32), u64>>> = Mutex::new(None);
+static GROUP_SINCE: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+
+/// The barriers of the title's `count` barrier groups at `groups` (D3D12_BARRIER_GROUP:
+/// type, count, pointer; global barriers 16 bytes, texture 64, buffer 40, each starting
+/// with sync before, sync after, access before, access after), as those four words with
+/// the type; `None` if the groups do not look like that.
+///
+/// # Safety
+/// `groups` is null or the title's array of `count` groups, live for the call.
+pub(crate) unsafe fn group_barriers(count: u32, groups: *const u8) -> Option<Vec<(u32, [u32; 4])>> {
+    if groups.is_null() || count > 256 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for g in 0..count as usize {
+        // SAFETY: the caller's array.
+        let (kind, n, at) = unsafe {
+            let p = groups.add(g * 16);
+            (p.cast::<u32>().read_unaligned(), p.add(4).cast::<u32>().read_unaligned(), p.add(8).cast::<*const u8>().read_unaligned())
+        };
+        let stride = match kind {
+            0 => 16,
+            1 => 64,
+            2 => 40,
+            _ => return None,
+        };
+        if n > 4096 || (n > 0 && at.is_null()) {
+            return None;
+        }
+        for b in 0..n as usize {
+            // SAFETY: the group's array of `n` barriers.
+            let w = unsafe { at.add(b * stride).cast::<[u32; 4]>().read_unaligned() };
+            out.push((kind, w));
+        }
+    }
+    Some(out)
+}
+
+/// Counts the title's barrier groups' barriers by kind (`VICTORY_BARRIER_CENSUS=1`).
+pub(crate) fn groups_seen(barriers: &[(u32, [u32; 4])]) {
+    if !on() {
+        return;
+    }
+    {
+        let mut g = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+        let g = g.get_or_insert_default();
+        for (k, w) in barriers {
+            *g.entry((*k, w[0], w[1], w[2], w[3])).or_insert(0) += 1;
+        }
+    }
+    let mut since = GROUP_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    let (began, frame0) = *since.get_or_insert((std::time::Instant::now(), crate::frame::current()));
+    if began.elapsed() < std::time::Duration::from_secs(10) {
+        return;
+    }
+    let frames = (crate::frame::current().saturating_sub(frame0)).max(1) as f64;
+    *since = Some((std::time::Instant::now(), crate::frame::current()));
+    drop(since);
+    let g = GROUPS.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let mut rows: Vec<_> = g.into_iter().collect();
+    rows.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let text: Vec<String> = rows
+        .iter()
+        .take(24)
+        .map(|((k, sb, sa, ab, aa), n)| format!("{:.1} t{k} sync {sb:#x}->{sa:#x} access {ab:#x}->{aa:#x}", *n as f64 / frames))
+        .collect();
+    tracing::info!("title barrier groups per frame (VICTORY_BARRIER_CENSUS): {}", text.join("; "));
+}
