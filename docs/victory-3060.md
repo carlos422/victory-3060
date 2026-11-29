@@ -4,8 +4,9 @@ A build of VIctory-NVIDIA tuned and measured on an **RTX 3060 (12 GB)**: the for
 `main` plus the pull requests and switches below, each one kept only when a run showed it
 helps on this card with the same picture.
 
-Status: **work in progress, not released.** The goal is 30 fps at 1920x1080 without frame
-generation (frame generation only above 30, towards 60). Today it is not reached.
+Status: **work in progress, published so that others can test and help.** The goal is
+30 fps with no drop below 25 at 720p (Series S scene) without frame generation, cutscenes
+included, then the same at a native 1920x1080 scene. Today it is not reached.
 
 ## How it runs
 
