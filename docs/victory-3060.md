@@ -16,7 +16,8 @@ victory play <game exe> --series-s --dlss off ^
   --set VICTORY_AMBIENT_LEAN=7 ^
   --set VICTORY_GATHER_FRAME=1 ^
   --set VICTORY_FLOAT_FAST=23 ^
-  --set VICTORY_STORE_BESIDE=1
+  --set VICTORY_STORE_BESIDE=1 ^
+  --set VICTORY_WATER_LIGHT=0
 ```
 
 `Play-3060.cmd` does this, with the game at low integrity (it cannot write its own files)
@@ -43,6 +44,11 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
   layer and the thread goes on, instead of opening the block (about 1,300 guard faults a
   frame on the title's threads in the opening). Faster in 6 of 6 rounds of an in-run A/B,
   1.9 ms a frame on average; `VICTORY_COPY_BESIDE` mixed, `VICTORY_GUARD_HOT` slower.
+- **`VICTORY_WATER_LIGHT=0`**: the water's two tiled light programs left out. On 32-lane cards
+  they translate in a wave-wide form that leaves dark tile-sized blocks under water and along
+  the surface (issue #739, seen here at the first dive), and cost 5-15 ms of the card a frame
+  where there is water. Without them the water is darker and bluer (upstream #1926 makes this
+  the default on 32-lane hosts).
 
 ## What else is in it
 

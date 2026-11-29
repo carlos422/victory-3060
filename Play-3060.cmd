@@ -13,4 +13,4 @@ set "EXE=%~dp0target\release\victory.exe"
 if exist "%~dp0victory.exe" set "EXE=%~dp0victory.exe"
 rem Low integrity: the game cannot write to its own files or anywhere outside LocalLow.
 icacls "%EXE%" /setintegritylevel low >nul
-"%EXE%" play "%~1" --series-s --dlss off --set VICTORY_RENDERER_TEMPORAL=1 --set VICTORY_CARD_AWAKE=0 --set VICTORY_AMBIENT_LEAN=7 --set VICTORY_GATHER_FRAME=1 --set VICTORY_FLOAT_FAST=23 --set VICTORY_STORE_BESIDE=1
+"%EXE%" play "%~1" --series-s --dlss off --set VICTORY_RENDERER_TEMPORAL=1 --set VICTORY_CARD_AWAKE=0 --set VICTORY_AMBIENT_LEAN=7 --set VICTORY_GATHER_FRAME=1 --set VICTORY_FLOAT_FAST=23 --set VICTORY_STORE_BESIDE=1 --set VICTORY_WATER_LIGHT=0
