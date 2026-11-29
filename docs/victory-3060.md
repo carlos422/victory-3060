@@ -15,7 +15,7 @@ victory play <game exe> --series-s --dlss off ^
   --set VICTORY_CARD_AWAKE=0 ^
   --set VICTORY_AMBIENT_LEAN=7 ^
   --set VICTORY_GATHER_FRAME=1 ^
-  --set VICTORY_FLOAT_FAST=7
+  --set VICTORY_FLOAT_FAST=23
 ```
 
 `Play-3060.cmd` does this, with the game at low integrity (it cannot write its own files)
@@ -34,6 +34,10 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
 - **`VICTORY_FLOAT_FAST=7`**: the translator's simple forms of the console's float max/min,
   legacy multiply and med3 (as on AMD hosts) instead of the exact emulation, which differs
   only in the sign of a zero: +2% (3 alternating pairs of runs, each pair won), same picture.
+- **`VICTORY_FLOAT_FAST=23`** (adds bit 16): the legacy multiplies as plain products. Not
+  exact: 0 times an infinity or no number gives no number instead of 0. +6-8% here (2 pairs,
+  steady 24.8-25.0 vs 23.1-23.5, five minutes in 25.2-25.9 vs 23.9-24.4); screenshots over
+  3.5 minutes of cutscene and cell show no stuck dark or white pixels.
 
 ## What else is in it
 
@@ -57,6 +61,7 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
 | + AMBIENT_LEAN=7 | 23.1 | ~19 |
 | + GATHER_FRAME=1 | 23.4 | |
 | + FLOAT_FAST=7 | 22.7-23.2 (pairs: +0.2..+0.9) | ~17-18 |
+| + FLOAT_FAST=23 | 24.8-25.0 (25.2-25.9 after 5 min) | ~18-19 |
 
 Runs differ by up to ±1.5 fps from one launch to the next; `VICTORY_AB_LINES=<n>` flips an
 experiment every *n* frame-rate lines inside one run so both sides are measured together.
