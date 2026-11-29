@@ -565,8 +565,9 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
 }
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
     // SAFETY: the title's array, live for the call.
-    if let Some(b) = unsafe { crate::census::group_barriers(count, groups) } {
-        crate::census::groups_seen(&b);
+    match unsafe { crate::census::group_barriers(count, groups) } {
+        Some(b) => crate::census::groups_seen(&b),
+        None => crate::census::groups_seen(&[(998, [count, u32::from(groups.is_null()), 0, 0])]),
     }
     front(this).put(BARRIER_GROUPS, &[u64::from(count)]);
 }

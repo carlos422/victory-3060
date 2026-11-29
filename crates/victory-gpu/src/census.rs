@@ -259,6 +259,8 @@ pub(crate) unsafe fn group_barriers(count: u32, groups: *const u8) -> Option<Vec
         return None;
     }
     let mut out = Vec::new();
+    // Groups with no barriers, noted as kind 999.
+    let mut empty = 0u32;
     for g in 0..count as usize {
         // SAFETY: the caller's array.
         let (kind, n, at) = unsafe {
@@ -269,16 +271,28 @@ pub(crate) unsafe fn group_barriers(count: u32, groups: *const u8) -> Option<Vec
             0 => 16,
             1 => 64,
             2 => 40,
-            _ => return None,
+            _ => {
+                // An unknown kind: noted with its count and first words.
+                // SAFETY: the caller's array (the group's 16 bytes).
+                let w = unsafe { groups.add(g * 16).cast::<[u32; 4]>().read_unaligned() };
+                out.push((1000 + kind.min(999), w));
+                continue;
+            }
         };
         if n > 4096 || (n > 0 && at.is_null()) {
             return None;
+        }
+        if n == 0 {
+            empty += 1;
         }
         for b in 0..n as usize {
             // SAFETY: the group's array of `n` barriers.
             let w = unsafe { at.add(b * stride).cast::<[u32; 4]>().read_unaligned() };
             out.push((kind, w));
         }
+    }
+    if empty > 0 {
+        out.push((999, [empty, count, 0, 0]));
     }
     Some(out)
 }
