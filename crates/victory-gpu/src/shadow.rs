@@ -4034,6 +4034,7 @@ impl Shadow {
         if from >= to {
             return false;
         }
+        let mut spent = crate::timeline::span("under writes: the declared ranges");
         let busy: Vec<(usize, usize)> = self
             .pending
             .lock()
@@ -4062,14 +4063,17 @@ impl Shadow {
             // of view memory, which is guarded and not write-watched, and
             // those were all of run 99's cases: the flights were settled
             // 4-5 times a frame for "0 pages looked at".
+            spent.next("under writes: what was written");
             let Some((now, written)) = crate::watch::writes(a, e, true) else {
                 note_stale(1);
                 return true;
             };
+            spent.next("under writes: stale pages");
             let stale: Vec<usize> = stale_pages_in(base, &self.copied, a, e, &written);
             if stale.is_empty() {
                 continue;
             }
+            spent.next("under writes: pages compared");
             // The lock of the copy's reference (the snapshot, or the
             // CPU's side of a copy in the card's memory), from before
             // title memory is read until the title's bytes are in: with
@@ -4119,6 +4123,7 @@ impl Shadow {
                 (0..stale.len()).for_each(one);
             }
             *runs_left = left.into_inner().max(0) as usize;
+            spent.next("under writes: runs noted");
             let mut taken = Vec::new();
             for (i, runs) in done.into_iter().enumerate() {
                 let Some(runs) = runs.into_inner().unwrap_or_else(|e| e.into_inner()) else {
