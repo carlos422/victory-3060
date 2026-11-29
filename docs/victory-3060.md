@@ -15,7 +15,8 @@ victory play <game exe> --series-s --dlss off ^
   --set VICTORY_CARD_AWAKE=0 ^
   --set VICTORY_AMBIENT_LEAN=7 ^
   --set VICTORY_GATHER_FRAME=1 ^
-  --set VICTORY_FLOAT_FAST=23
+  --set VICTORY_FLOAT_FAST=23 ^
+  --set VICTORY_STORE_BESIDE=1
 ```
 
 `Play-3060.cmd` does this, with the game at low integrity (it cannot write its own files)
@@ -38,6 +39,10 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
   exact: 0 times an infinity or no number gives no number instead of 0. +6-8% here (2 pairs,
   steady 24.8-25.0 vs 23.1-23.5, five minutes in 25.2-25.9 vs 23.9-24.4); screenshots over
   3.5 minutes of cutscene and cell show no stuck dark or white pixels.
+- **`VICTORY_STORE_BESIDE=1`**: a title store that faults on a guarded block is done by the
+  layer and the thread goes on, instead of opening the block (about 1,300 guard faults a
+  frame on the title's threads in the opening). Faster in 6 of 6 rounds of an in-run A/B,
+  1.9 ms a frame on average; `VICTORY_COPY_BESIDE` mixed, `VICTORY_GUARD_HOT` slower.
 
 ## What else is in it
 
@@ -62,6 +67,10 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
 | + GATHER_FRAME=1 | 23.4 | |
 | + FLOAT_FAST=7 | 22.7-23.2 (pairs: +0.2..+0.9) | ~17-18 |
 | + FLOAT_FAST=23 | 24.8-25.0 (25.2-25.9 after 5 min) | ~18-19 |
+| + STORE_BESIDE=1 | 24.1-24.9 cell, 29.9-33.2 corridor | ~21 |
+
+The last row is a replayed route (`VICTORY_KEYS` + `VICTORY_KEYS_FROM=world`, keys recorded
+from a played run): the opening cutscene, the cell, the corridor to the common room.
 
 Runs differ by up to ±1.5 fps from one launch to the next; `VICTORY_AB_LINES=<n>` flips an
 experiment every *n* frame-rate lines inside one run so both sides are measured together.
