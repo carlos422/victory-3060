@@ -75,6 +75,10 @@ experiment every *n* frame-rate lines inside one run so both sides are measured 
 #1014, #733, #1003, #1033; wider indirect groups; async compute (the
 compute queues are 3.6-3.9 ms of the frame); buffer recycling; dropping group UAV barriers
 (+6% but a broken picture); native 1080p (the title stops at a pool allocator check).
+Also measured with no change (alternating run pairs or in-run A/B): `VICTORY_SHADER_OPT=511`
+(wide loads), `VICTORY_D3D12_BACKGROUND=0` (the driver's background compiles last only the
+first minutes), `VICTORY_FAULT_UNLOCKED=1` (the guards' lock waits drop from ~54 to ~10 ms
+a frame, the frame rate stays).
 
 Diagnostics added on the way: `VICTORY_BARRIER_CENSUS=1` (barriers and copies per frame by
 line), `VICTORY_NAME_OBJECTS=1` (pipelines named after the title's programs and the layer's

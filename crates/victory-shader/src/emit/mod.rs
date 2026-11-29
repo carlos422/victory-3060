@@ -349,7 +349,7 @@ pub fn rdna_float() -> u32 {
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
         let value = std::env::var("VICTORY_RDNA_FLOAT").ok();
-        parse_set(value.as_deref(), rdna::ALL, rdna::ALL)
+        parse_set(value.as_deref(), rdna::EXACT_ALL, rdna::ALL)
     })
 }
 
@@ -383,7 +383,13 @@ pub mod rdna {
     pub const MED3: u32 = 4;
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
-    pub const ALL: u32 = 15;
+    /// Experiment (`VICTORY_FLOAT_FAST` only, not exact): `v_mul_legacy_f32` and the like as a
+    /// plain product. 0 times an infinity or no number gives no number instead of 0 (the
+    /// console's `pow` of 0 to the 0th, for one).
+    pub const LEGACY_PLAIN: u32 = 16;
+    /// The forms that give the console's numbers (but for a zero's sign): AMD's default.
+    pub const EXACT_ALL: u32 = 15;
+    pub const ALL: u32 = 31;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for

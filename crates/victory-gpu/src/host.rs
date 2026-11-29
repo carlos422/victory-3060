@@ -5484,18 +5484,23 @@ impl Host {
             telling = match item {
                 Late::Run(mut flight) => {
                     last = flight.number;
+                    let mut part = crate::timeline::span("landing: read-backs proper");
                     for &i in &flight.order {
                         read_backs(flight.lists[i].host());
                     }
+                    part.next("landing: card plan done");
                     if let Some(card) = flight.card {
                         self.card_done(card);
                     }
+                    part.next("landing: own steps landed");
                     if let Some(own) = flight.own {
                         own.landed();
                     }
+                    part.next("landing: tables released");
                     for detached in &mut flight.lists {
                         detached.release_tables();
                     }
+                    part.end();
                     landed.push((flight.lists, flight.order));
                     crate::land::spent(crate::land::stat::READ_BACKS, telling)
                 }
