@@ -353,6 +353,22 @@ pub fn rdna_float() -> u32 {
     })
 }
 
+/// On other hosts: which of [`rdna`]'s simpler forms are used anyway
+/// (`VICTORY_FLOAT_FAST`, a set of its bits; none when unset). [`rdna::LEGACY`],
+/// [`rdna::MAX_MIN`] and [`rdna::MED3`] (of a value between two constants) give the
+/// same numbers on any host but for the sign of a zero: a plain product only where
+/// the analysis finds both factors finite, one comparison where it does not; a
+/// maximum or minimum of zeros of both signs gives either; the host's maximum of a
+/// NaN and the lower constant is that constant, as the hardware's median.
+/// [`rdna::FRACT`] differs (some hosts give 1.0 for a tiny negative value).
+pub fn float_fast() -> u32 {
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let value = std::env::var("VICTORY_FLOAT_FAST").ok();
+        parse_set(value.as_deref(), 0, rdna::ALL)
+    })
+}
+
 /// The bits of [`rdna_float`].
 pub mod rdna {
     /// `v_max_f32` and the like: the host's FMax and FMin, without the code

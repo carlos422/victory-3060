@@ -2268,7 +2268,16 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// Title barrier groups that recorded no wait (nothing written since the last one).
 pub(crate) static GROUPS_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
+extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
+    // SAFETY: the title's array, live for the call.
+    let no_wait = crate::census::group_scope()
+        && unsafe { crate::census::group_barriers(count, groups) }.is_some_and(|b| !crate::census::group_waits(&b));
+    barrier_groups_decided(this, count, no_wait);
+}
+
+/// [`barrier_groups`] with the groups looked at: `no_wait` if none of their barriers
+/// waits for earlier shader writes (`crate::census::group_scope`).
+pub(super) fn barrier_groups_decided(this: This, count: u32, no_wait: bool) {
     // Diagnostics: counted, and left out under `VICTORY_BARRIER_TEST=groups`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if count > 0 {
@@ -2293,6 +2302,17 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
         // (`VICTORY_GROUP_UAV_ALWAYS=1`: one every time, as before).
         static ALWAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let wrote = list.take_writes_before();
+        if crate::census::group_scope() {
+            crate::census::SCOPED[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if no_wait {
+                crate::census::SCOPED[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // What was written stays to be waited for by the next group that waits.
+                if wrote {
+                    list.may_write();
+                }
+                return;
+            }
+        }
         if !wrote && !*ALWAYS.get_or_init(|| std::env::var_os("VICTORY_GROUP_UAV_ALWAYS").is_some_and(|v| v == "1")) {
             GROUPS_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return;

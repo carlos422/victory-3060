@@ -13,7 +13,9 @@ generation (frame generation only above 30, towards 60). Today it is not reached
 victory play <game exe> --series-s --dlss off ^
   --set VICTORY_RENDERER_TEMPORAL=1 ^
   --set VICTORY_CARD_AWAKE=0 ^
-  --set VICTORY_AMBIENT_LEAN=7
+  --set VICTORY_AMBIENT_LEAN=7 ^
+  --set VICTORY_GATHER_FRAME=1 ^
+  --set VICTORY_FLOAT_FAST=7
 ```
 
 `Play-3060.cmd` does this, with the game at low integrity (it cannot write its own files)
@@ -27,6 +29,11 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
 - **`VICTORY_CARD_AWAKE=0`**: +4% here.
 - **`VICTORY_AMBIENT_LEAN=7`** (PR #961): the indirect-light stand-in's lean passes, +3.5%,
   same picture.
+- **`VICTORY_GATHER_FRAME=1`**: the stand-in's gather reused by the other lists of the same
+  frame when its inputs are the same size and light, +1.5% (A/B inside one run).
+- **`VICTORY_FLOAT_FAST=7`**: the translator's simple forms of the console's float max/min,
+  legacy multiply and med3 (as on AMD hosts) instead of the exact emulation, which differs
+  only in the sign of a zero: +2% (3 alternating pairs of runs, each pair won), same picture.
 
 ## What else is in it
 
@@ -48,6 +55,8 @@ and VIctory's data, caches and logs under `%USERPROFILE%\AppData\LocalLow\victor
 | + title TAA | 20.7 | |
 | + CARD_AWAKE=0 | 22.3 | ~17.5 |
 | + AMBIENT_LEAN=7 | 23.1 | ~19 |
+| + GATHER_FRAME=1 | 23.4 | |
+| + FLOAT_FAST=7 | 22.7-23.2 (pairs: +0.2..+0.9) | ~17-18 |
 
 Runs differ by up to ±1.5 fps from one launch to the next; `VICTORY_AB_LINES=<n>` flips an
 experiment every *n* frame-rate lines inside one run so both sides are measured together.

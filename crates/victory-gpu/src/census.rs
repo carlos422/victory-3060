@@ -327,3 +327,40 @@ pub(crate) fn groups_seen(barriers: &[(u32, [u32; 4])]) {
         .collect();
     tracing::info!("title barrier groups per frame (VICTORY_BARRIER_CENSUS): {}", text.join("; "));
 }
+
+/// `VICTORY_GROUP_SCOPE` (experiment; `1`, or `ab` with [`ab_b`]): a title barrier group
+/// records the wait for earlier shader writes only if one of its barriers waits for
+/// something (sync before and after not NONE) that wrote through unordered access, a copy,
+/// or any access (COMMON). Render target and depth writes are ordered by the state
+/// changes the layer records at each use; discards (sync after NONE) and first uses (sync
+/// before NONE) wait for nothing.
+pub(crate) fn group_scope() -> bool {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *MODE.get_or_init(|| match std::env::var("VICTORY_GROUP_SCOPE").as_deref() {
+        Ok("1") => 1,
+        Ok("ab") => 2,
+        _ => 0,
+    }) {
+        1 => true,
+        2 => ab_b(),
+        _ => false,
+    }
+}
+
+/// Whether the barriers of a title group wait for earlier writes [`group_scope`] keeps.
+pub(crate) fn group_waits(barriers: &[(u32, [u32; 4])]) -> bool {
+    const UNORDERED: u32 = 0x10;
+    const COPY_DEST: u32 = 0x400;
+    const AS_WRITE: u32 = 0x8000;
+    const NO_ACCESS: u32 = 0x8000_0000;
+    barriers.iter().any(|(kind, [sync_before, sync_after, before, _])| {
+        *kind >= 3
+            || (*sync_before != 0
+                && *sync_after != 0
+                && *before != NO_ACCESS
+                && (*before == 0 || before & (UNORDERED | COPY_DEST | AS_WRITE) != 0))
+    })
+}
+
+/// Title groups that recorded no wait by [`group_waits`], and all decided.
+pub(crate) static SCOPED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
